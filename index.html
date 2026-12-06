@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EMG / EKG / EOG – BLE | SUBÜ</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #f4f6f9; color: #222; }
+  header { background: #1f4e9c; color: #fff; padding: 10px 14px; font-weight: 600; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 12px; align-items: center; }
+  button { font-size: 16px; padding: 10px 14px; border: 1px solid #1f4e9c; background: #fff; color: #1f4e9c; border-radius: 8px; }
+  button.on { background: #1f4e9c; color: #fff; }
+  #connect { background: #1f4e9c; color: #fff; }
+  #status { font-size: 14px; padding: 0 12px; }
+  #note { color: #b00; font-weight: 600; padding: 0 12px; min-height: 20px; }
+  canvas { width: 100%; height: 55vh; background: #fff; display: block; border-top: 1px solid #ddd; border-bottom: 1px solid #ddd; }
+  label { font-size: 15px; }
+</style>
+</head>
+<body>
+<header>Yüksek CMRR'li Tek Analog Ön Uç Üzerinden Üç Farklı Biyosinyalin (EMG/EKG/EOG) Seçilebilir Elde Edilmesi ve BLE ile Gerçek Zamanlı İletimi<div style="font-weight:400;font-size:13px;opacity:.85;margin-top:3px">SUBÜ Elektrik-Elektronik Mühendisliği · Bitirme Çalışması · TÜBİTAK 2209-A</div></header>
+<div class="bar"><button id="connect">Bağlan</button><span id="status">Bağlı değil</span></div>
+<div class="bar" id="chans"></div>
+<div id="note"></div>
+<canvas id="plot"></canvas>
+<div class="bar">
+  <label><input type="checkbox" id="notch" checked> 50 Hz filtre</label>
+  <label><input type="checkbox" id="band" checked> Kanal filtresi</label>
+  <button id="rec">Kayıt başlat</button>
+</div>
+<script>
+const DEV_NAME = "SUBU-Biyosinyal";
+const SVC  = "7a1b0001-3c4d-4e5f-8a9b-0c1d2e3f4a5b";
+const DATA = "7a1b0002-3c4d-4e5f-8a9b-0c1d2e3f4a5b";
+const CTRL = "7a1b0003-3c4d-4e5f-8a9b-0c1d2e3f4a5b";
+const FS = 1000, WIN = 5 * FS, GAIN = 102.6, VMID = 1670, SETTLE_S = 10;
+const CHANNELS = { EMG: 0, EKG: 1, EOG: 2, TEST: 4 };
+const BANDS = { 0: [20, 450], 1: [0.5, 40], 2: [0.1, 10] };
+
+let ctrlChr = null, curCh = null, tSwitch = 0, lastSeq = null, lost = 0, nRate = 0, rate = 0, tRate = performance.now();
+const buf = new Float32Array(WIN); let head = 0;
+let rec = null;
+
+// --- 2nd-order IIR sections (RBJ cookbook) ---
+function biquad(type, f0, Q) {
+  const w = 2 * Math.PI * f0 / FS, c = Math.cos(w), s = Math.sin(w), a = s / (2 * Q);
+  let b0, b1, b2, a0 = 1 + a, a1 = -2 * c, a2 = 1 - a;
+  if (type === "notch") { b0 = 1; b1 = -2 * c; b2 = 1; }
+  if (type === "lp") { b0 = (1 - c) / 2; b1 = 1 - c; b2 = (1 - c) / 2; }
+  if (type === "hp") { b0 = (1 + c) / 2; b1 = -(1 + c); b2 = (1 + c) / 2; }
+  return { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0, x1: 0, x2: 0, y1: 0, y2: 0, init: false };
+}
+function runBq(f, x) {
+  if (!f.init) { f.x1 = f.x2 = x; const g = (f.b0 + f.b1 + f.b2) / (1 + f.a1 + f.a2); f.y1 = f.y2 = isFinite(g) ? g * x : 0; f.init = true; }
+  const y = f.b0 * x + f.b1 * f.x1 + f.b2 * f.x2 - f.a1 * f.y1 - f.a2 * f.y2;
+  f.x2 = f.x1; f.x1 = x; f.y2 = f.y1; f.y1 = y; return y;
+}
+let chain = [];
+function design() {
+  chain = [];
+  if (document.getElementById("notch").checked) chain.push(biquad("notch", 50, 30));
+  if (document.getElementById("band").checked && BANDS[curCh]) {
+    chain.push(biquad("hp", BANDS[curCh][0], Math.SQRT1_2));
+    chain.push(biquad("lp", BANDS[curCh][1], Math.SQRT1_2));
+  }
+}
+document.getElementById("notch").onchange = design;
+document.getElementById("band").onchange = design;
+
+// --- BLE ---
+document.getElementById("connect").onclick = async () => {
+  try {
+    if (!navigator.bluetooth) { setStatus("Bu tarayıcı Bluetooth desteklemiyor (Android'de Chrome kullanın)"); return; }
+    setStatus("Aranıyor...");
+    const dev = await navigator.bluetooth.requestDevice({ filters: [{ name: DEV_NAME }], optionalServices: [SVC] });
+    dev.addEventListener("gattserverdisconnected", () => { setStatus("Bağlantı koptu"); ctrlChr = null; });
+    const gatt = await dev.gatt.connect();
+    const svc = await gatt.getPrimaryService(SVC);
+    ctrlChr = await svc.getCharacteristic(CTRL);
+    const data = await svc.getCharacteristic(DATA);
+    data.addEventListener("characteristicvaluechanged", onData);
+    await data.startNotifications();
+    lastSeq = null; setStatus("Bağlı");
+  } catch (e) { setStatus("Hata: " + e.message); }
+};
+function onData(ev) {
+  const v = ev.target.value, seq = v.getUint8(0), ch = v.getUint8(1);
+  if (lastSeq !== null) lost += (seq - lastSeq - 1) & 0xff;
+  lastSeq = seq;
+  if (ch !== curCh) { curCh = ch; tSwitch = performance.now(); design(); markChannel(); }
+  for (let i = 2; i + 1 < v.byteLength; i += 2) {
+    const adc = v.getUint16(i, true);
+    let y = (adc - VMID) / GAIN;
+    for (const f of chain) y = runBq(f, y);
+    buf[head] = y; head = (head + 1) % WIN; nRate++;
+    if (rec) rec.push(`${(rec.length / FS).toFixed(3)},${nameOf(ch)},${adc},${y.toFixed(4)}`);
+  }
+}
+const nameOf = c => Object.keys(CHANNELS).find(k => CHANNELS[k] === c) ?? c;
+let statusText = "Bağlı değil";
+function setStatus(s) { statusText = s; }
+
+// --- channel buttons ---
+const chansDiv = document.getElementById("chans");
+for (const [name, ch] of Object.entries(CHANNELS)) {
+  const b = document.createElement("button"); b.textContent = name; b.dataset.ch = ch;
+  b.onclick = async () => { if (ctrlChr) await ctrlChr.writeValue(new Uint8Array([ch])); };
+  chansDiv.appendChild(b);
+}
+function markChannel() { for (const b of chansDiv.children) b.classList.toggle("on", +b.dataset.ch === curCh); }
+
+// --- recording ---
+document.getElementById("rec").onclick = (e) => {
+  if (!rec) { rec = []; e.target.textContent = "Kaydı durdur"; e.target.classList.add("on"); return; }
+  const blob = new Blob(["zaman_s,kanal,adc_mV,giris_mV_filtreli\n" + rec.join("\n")], { type: "text/csv" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+  a.download = "kayit_" + new Date().toISOString().replace(/[:.]/g, "-") + ".csv"; a.click();
+  rec = null; e.target.textContent = "Kayıt başlat"; e.target.classList.remove("on");
+};
+
+// --- drawing ---
+const cv = document.getElementById("plot"), ctx = cv.getContext("2d");
+function draw() {
+  const W = cv.width = cv.clientWidth * devicePixelRatio, H = cv.height = cv.clientHeight * devicePixelRatio;
+  const now = performance.now();
+  if (now - tRate > 1000) { rate = nRate * 1000 / (now - tRate); nRate = 0; tRate = now; }
+  let lo = Infinity, hi = -Infinity;
+  for (let i = WIN - 2000; i < WIN; i++) { const y = buf[(head + i) % WIN]; if (y < lo) lo = y; if (y > hi) hi = y; }
+  const pad = Math.max((hi - lo) * 0.2, 0.05); lo -= pad; hi += pad;
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = "#e3e3e3"; ctx.lineWidth = 1;
+  for (let s = 1; s < 5; s++) { const x = W * s / 5; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+  ctx.strokeStyle = "#1f4e9c"; ctx.lineWidth = 1.5 * devicePixelRatio; ctx.beginPath();
+  const step = Math.max(1, Math.floor(WIN / W));
+  for (let i = 0; i < WIN; i += step) {
+    const y = buf[(head + i) % WIN], px = i / WIN * W, py = H - (y - lo) / (hi - lo) * H;
+    i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+  }
+  ctx.stroke();
+  ctx.fillStyle = "#555"; ctx.font = `${12 * devicePixelRatio}px system-ui`;
+  ctx.fillText(`${hi.toFixed(2)} mV`, 6, 14 * devicePixelRatio); ctx.fillText(`${lo.toFixed(2)} mV`, 6, H - 6);
+  ctx.fillText("5 s", W - 30 * devicePixelRatio, H - 6);
+  document.getElementById("status").textContent =
+    `${statusText} | Kanal: ${curCh === null ? "-" : nameOf(curCh)} | ${rate.toFixed(0)} örnek/s | Kayıp paket: ${lost}` + (rec ? " | ● KAYIT" : "");
+  const left = SETTLE_S - (now - tSwitch) / 1000;
+  document.getElementById("note").textContent = curCh !== null && left > 0 ? `Kanal değişti – oturuyor (${left.toFixed(0)} s)` : "";
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>
