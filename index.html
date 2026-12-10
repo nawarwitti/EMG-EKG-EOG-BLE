@@ -2,53 +2,104 @@
 <html lang="tr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d1117">
 <title>EMG / EKG / EOG – BLE | SUBÜ</title>
 <style>
-  body { font-family: system-ui, sans-serif; margin: 0; background: #f4f6f9; color: #222; }
-  header { background: #1f4e9c; color: #fff; padding: 10px 14px; font-weight: 600; }
-  .bar { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 12px; align-items: center; }
-  button { font-size: 16px; padding: 10px 14px; border: 1px solid #1f4e9c; background: #fff; color: #1f4e9c; border-radius: 8px; }
-  button.on { background: #1f4e9c; color: #fff; }
-  #connect { background: #1f4e9c; color: #fff; }
-  #status { font-size: 14px; padding: 0 12px; }
-  #note { color: #b00; font-weight: 600; padding: 0 12px; min-height: 20px; }
-  canvas { width: 100%; height: 55vh; background: #fff; display: block; border-top: 1px solid #ddd; border-bottom: 1px solid #ddd; }
-  label { font-size: 15px; }
+  :root { --bg:#0d1117; --card:#161b22; --card2:#1f2630; --line:#2a313c; --txt:#e6edf3; --mut:#8b949e;
+          --emg:#ff5a5f; --ekg:#3ddc84; --eog:#4da3ff; --test:#ffd23f; --acc:#3ddc84; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; background:var(--bg); color:var(--txt); font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; }
+  body { display:flex; flex-direction:column; min-height:100vh; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); gap:10px; }
+  header { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  header .t { flex:1 1 320px; min-width:0; }
+  h1 { font-size:17px; margin:0; line-height:1.25; }
+  .sub { color:var(--mut); font-size:12px; margin-top:2px; }
+  .pill { background:var(--card2); border-radius:14px; padding:6px 12px; font-size:12.5px; white-space:nowrap; color:#ffb86b; }
+  .pill.ok { color:var(--ekg); } .pill.demo { color:var(--test); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  button { font: inherit; font-size:15px; color:var(--txt); background:var(--card2); border:1px solid #30363d; border-radius:10px; padding:10px 14px; cursor:pointer; }
+  button:active { transform: scale(.98); }
+  #connect { background:#238636; border-color:#2ea043; font-weight:700; }
+  .chan { flex:1 1 0; font-weight:800; font-size:17px; padding:14px 6px; min-width:64px; }
+  .chan.on { color:#0d1117; border-color:transparent; }
+  .cards { display:grid; grid-template-columns: repeat(3, 1fr); gap:8px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:8px 12px 10px; min-width:0; }
+  .card .k { color:var(--mut); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .card .v { font-size:clamp(20px, 5.2vw, 34px); font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .card .s { color:var(--mut); font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .plotwrap { position:relative; flex:1 1 auto; min-height: 42vh; background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+  canvas { position:absolute; inset:0; width:100%; height:100%; }
+  .info { color:var(--mut); font-size:12.5px; line-height:1.4; }
+  .ctl { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px 12px; display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
+  label { font-size:14px; display:flex; gap:6px; align-items:center; }
+  #rec.on { background:#da3633; border-color:#f85149; }
+  #saved { color:var(--mut); font-size:12px; }
+  footer { color:var(--mut); font-size:11px; }
+  body.ex .ctl, body.ex footer, body.ex #connect { display:none; }
+  body.ex .card .v { font-size: clamp(28px, 7vw, 56px); }
+  body.ex .chan { font-size:22px; padding:18px 6px; }
+  body.ex h1 { font-size:20px; }
+  @media (max-width: 700px) { h1 { font-size:13.5px; } .sub { font-size:11px; } .plotwrap { min-height: 46vh; } .chan { padding:12px 4px; } }
 </style>
 </head>
 <body>
-<header>Yüksek CMRR'li Tek Analog Ön Uç Üzerinden Üç Farklı Biyosinyalin (EMG/EKG/EOG) Seçilebilir Elde Edilmesi ve BLE ile Gerçek Zamanlı İletimi<div style="font-weight:400;font-size:13px;opacity:.85;margin-top:3px">SUBÜ Elektrik-Elektronik Mühendisliği · Bitirme Çalışması · TÜBİTAK 2209-A</div></header>
-<div class="bar"><button id="connect">Bağlan</button><span id="status">Bağlı değil</span></div>
-<div class="bar" id="chans"></div>
-<div id="note"></div>
-<canvas id="plot"></canvas>
-<div class="bar">
-  <label><input type="checkbox" id="notch" checked> 50 Hz filtre</label>
-  <label><input type="checkbox" id="band" checked> Kanal filtresi</label>
-  <button id="rec">Kayıt başlat</button>
+<header>
+  <div class="t">
+    <h1>Yüksek CMRR'li Tek Analog Ön Uç Üzerinden Üç Farklı Biyosinyalin (EMG/EKG/EOG) Seçilebilir Elde Edilmesi ve BLE ile Gerçek Zamanlı İletimi</h1>
+    <div class="sub">SUBÜ Elektrik-Elektronik Mühendisliği · Bitirme Çalışması · TÜBİTAK 2209-A</div>
+  </div>
+  <div class="row"><button id="connect">Bağlan (Bluetooth)</button><span id="pill" class="pill">● Bağlı değil</span></div>
+</header>
+
+<div class="row" id="chans"></div>
+
+<div class="cards">
+  <div class="card"><div class="k" id="k1">–</div><div class="v" id="v1">–</div><div class="s" id="s1"></div></div>
+  <div class="card"><div class="k" id="k2">–</div><div class="v" id="v2">–</div><div class="s" id="s2"></div></div>
+  <div class="card"><div class="k" id="k3">–</div><div class="v" id="v3">–</div><div class="s" id="s3"></div></div>
 </div>
+
+<div class="plotwrap"><canvas id="plot"></canvas></div>
+<div class="info" id="info">Bağlan'a basın ve listeden <b>SUBU-Biyosinyal</b> cihazını seçin.</div>
+
+<div class="ctl">
+  <label><input type="checkbox" id="notch" checked> 50 Hz çentik</label>
+  <label><input type="checkbox" id="band" checked> Kanal filtresi</label>
+  <label><input type="checkbox" id="flip"> EOG yönünü çevir</label>
+  <button id="rec">● Kayıt başlat</button>
+  <button id="snap">Ekran görüntüsü</button>
+  <button id="demo">Demo</button>
+  <span id="saved"></span>
+</div>
+<button id="ex">Sergi modu (tam ekran)</button>
+<footer>fs = 1000 Hz · G = 102.6 · giriş = (ADC − 1670 mV) / G · 50 Hz çentik Q = 30 · Android'de Chrome ile açın (Web Bluetooth).</footer>
+
 <script>
+// ---------------- constants (same as the computer program) ----------------
 const DEV_NAME = "SUBU-Biyosinyal";
 const SVC  = "7a1b0001-3c4d-4e5f-8a9b-0c1d2e3f4a5b";
 const DATA = "7a1b0002-3c4d-4e5f-8a9b-0c1d2e3f4a5b";
 const CTRL = "7a1b0003-3c4d-4e5f-8a9b-0c1d2e3f4a5b";
-const FS = 1000, WIN = 5 * FS, GAIN = 102.6, VMID = 1670, SETTLE_S = 10;
-const CHANNELS = { EMG: 0, EKG: 1, EOG: 2, TEST: 4 };
-const BANDS = { 0: [20, 450], 1: [0.5, 40], 2: [0.1, 10] };
+const FS = 1000, WIN = 5 * FS, HIST = 20 * FS, GAIN = 102.6, VMID = 1670, SETTLE_S = 10;
+const CH = {
+  0: { n: "EMG", c: "#ff5a5f", band: [20, 450], place: "Sarı: biseps ortası · Kırmızı: 2–3 cm yukarı · Yeşil: dirsek",
+       info: "Kas kasıldığında motor ünitelerin ürettiği elektriksel aktivite. Kası kas → patlama, gevşet → sakin." },
+  1: { n: "EKG", c: "#3ddc84", band: [0.5, 40], place: "Sarı: sol bilek · Kırmızı: sağ bilek · Yeşil: sağ ayak bileği",
+       info: "Kalbin elektriksel aktivitesi. Her sivri tepe bir kalp atımı (R dalgası)." },
+  2: { n: "EOG", c: "#4da3ff", band: [0.1, 10], place: "Sarı: sol göz dış köşe · Kırmızı: sağ göz dış köşe · Yeşil: alın",
+       info: "Gözün kornea–retina potansiyeli. Sağa/sola bakınca basamak, göz kırpınca kısa tepe." },
+  4: { n: "TEST", c: "#ffd23f", band: null, place: "Elektrot yok – dahili test bölücüsü (X4)",
+       info: "Dahili test girişi: elektrot olmadan sistemin gürültüsünü gösterir." },
+};
+const ORDER = [0, 1, 2, 4];
+const $ = id => document.getElementById(id);
 
-let ctrlChr = null, curCh = null, tSwitch = 0, lastSeq = null, lost = 0, nRate = 0, rate = 0, tRate = performance.now();
-const buf = new Float32Array(WIN); let head = 0;
-let rec = null;
-
-// --- 2nd-order IIR sections (RBJ cookbook) ---
-function biquad(type, f0, Q) {
-  const w = 2 * Math.PI * f0 / FS, c = Math.cos(w), s = Math.sin(w), a = s / (2 * Q);
-  let b0, b1, b2, a0 = 1 + a, a1 = -2 * c, a2 = 1 - a;
-  if (type === "notch") { b0 = 1; b1 = -2 * c; b2 = 1; }
-  if (type === "lp") { b0 = (1 - c) / 2; b1 = 1 - c; b2 = (1 - c) / 2; }
-  if (type === "hp") { b0 = (1 + c) / 2; b1 = -(1 + c); b2 = (1 + c) / 2; }
-  return { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0, x1: 0, x2: 0, y1: 0, y2: 0, init: false };
+// ---------------- filters: RBJ biquads (identical to the computer program) ----------------
+function biquad(kind, f0, q) {
+  const w = 2 * Math.PI * f0 / FS, c = Math.cos(w), s = Math.sin(w), a = s / (2 * q), a0 = 1 + a;
+  const b = kind === "notch" ? [1, -2 * c, 1] : kind === "lp" ? [(1 - c) / 2, 1 - c, (1 - c) / 2] : [(1 + c) / 2, -(1 + c), (1 + c) / 2];
+  return { b0: b[0] / a0, b1: b[1] / a0, b2: b[2] / a0, a1: -2 * c / a0, a2: (1 - a) / a0, x1: 0, x2: 0, y1: 0, y2: 0, init: false };
 }
 function runBq(f, x) {
   if (!f.init) { f.x1 = f.x2 = x; const g = (f.b0 + f.b1 + f.b2) / (1 + f.a1 + f.a2); f.y1 = f.y2 = isFinite(g) ? g * x : 0; f.init = true; }
@@ -58,94 +109,261 @@ function runBq(f, x) {
 let chain = [];
 function design() {
   chain = [];
-  if (document.getElementById("notch").checked) chain.push(biquad("notch", 50, 30));
-  if (document.getElementById("band").checked && BANDS[curCh]) {
-    chain.push(biquad("hp", BANDS[curCh][0], Math.SQRT1_2));
-    chain.push(biquad("lp", BANDS[curCh][1], Math.SQRT1_2));
+  if ($("notch").checked) chain.push(biquad("notch", 50, 30));
+  const bd = CH[curCh] && CH[curCh].band;
+  if ($("band").checked && bd) { chain.push(biquad("hp", bd[0], Math.SQRT1_2)); chain.push(biquad("lp", bd[1], Math.SQRT1_2)); }
+  hist.fill(0); hN = 0;
+}
+$("notch").onchange = design; $("band").onchange = design;
+
+// ---------------- buffers ----------------
+const buf = new Float32Array(WIN); let head = 0;          // display (filtered)
+const hist = new Float32Array(HIST); let hHead = 0, hN = 0; // last 20 s for measurements
+let curCh = null, tSwitch = 0, lastSeq = null, lost = 0, nRate = 0, rate = 0, tRate = performance.now();
+let status = "Bağlı değil", demoMode = false, rec = null, ctrlChr = null;
+function histArr(n) { n = Math.min(n, hN); const o = new Float32Array(n); for (let i = 0; i < n; i++) o[i] = hist[(hHead - n + i + HIST) % HIST]; return o; }
+function bufArr() { const o = new Float32Array(WIN); for (let i = 0; i < WIN; i++) o[i] = buf[(head + i) % WIN]; return o; }
+
+function pushSamples(ch, adcArr) {
+  if (ch !== curCh) { curCh = ch; tSwitch = performance.now(); design(); markChannel(); }
+  for (const adc of adcArr) {
+    const x = (adc - VMID) / GAIN; let y = x;
+    for (const f of chain) y = runBq(f, y);
+    buf[head] = y; head = (head + 1) % WIN;
+    hist[hHead] = y; hHead = (hHead + 1) % HIST; if (hN < HIST) hN++;
+    nRate++;
+    if (rec) { rec.rows.push(`${(rec.n / FS).toFixed(3)},${CH[ch] ? CH[ch].n : ch},${adc},${x.toFixed(4)},${y.toFixed(4)}`); rec.n++; rec.flt.push(y); }
   }
 }
-document.getElementById("notch").onchange = design;
-document.getElementById("band").onchange = design;
 
-// --- BLE ---
-document.getElementById("connect").onclick = async () => {
+// ---------------- automatic measurements (identical logic to the computer program) ----------------
+function movavg(x, n) {
+  n = Math.max(1, Math.round(n)); const o = new Float32Array(x.length); let s = 0;
+  for (let i = 0; i < x.length; i++) { s += x[i]; if (i >= n) s -= x[i - n]; o[i] = s / Math.min(i + 1, n); }
+  return o;
+}
+function ekgPeaks(y) {
+  if (y.length < FS) return [];
+  const d = new Float32Array(y.length); for (let i = 1; i < y.length; i++) d[i] = (y[i] - y[i - 1]) ** 2;
+  const e = movavg(d, 0.12 * FS); let mx = 0; for (let i = Math.max(0, e.length - 3 * FS); i < e.length; i++) mx = Math.max(mx, e[i]);
+  const thr = 0.3 * mx; if (thr <= 0) return [];
+  const pk = []; let i = 0;
+  while (i < e.length) {
+    if (e[i] > thr) {
+      let j = i; while (j < e.length && e[j] > thr) j++;
+      const a = Math.max(0, i - Math.round(0.08 * FS)); let k = a, best = -1;
+      for (let m = a; m < j; m++) if (Math.abs(y[m]) > best) { best = Math.abs(y[m]); k = m; }
+      if (!pk.length || k - pk[pk.length - 1] > 0.3 * FS) pk.push(k);
+      i = j;
+    } else i++;
+  }
+  return pk;
+}
+const median = a => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+function ekgMetrics(y) {
+  const p = ekgPeaks(y), rr = [];
+  for (let i = 1; i < p.length; i++) { const r = (p[i] - p[i - 1]) / FS; if (r > 0.27 && r < 2) rr.push(r); }
+  return { bpm: rr.length >= 2 ? 60 / median(rr) : null, rr: median(rr), amp: p.length ? median(p.map(k => Math.abs(y[k]))) : null, peaks: p, rrList: rr };
+}
+function emgEnv(y) { const q = new Float32Array(y.length); for (let i = 0; i < y.length; i++) q[i] = y[i] * y[i]; const m = movavg(q, 0.1 * FS); for (let i = 0; i < m.length; i++) m[i] = Math.sqrt(m[i]); return m; }
+function percentile(a, p) { if (!a.length) return 0; const s = Array.from(a).sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(p / 100 * (s.length - 1)))]; }
+function emgMetrics(y) {
+  const env = emgEnv(y), rms = env.length ? env[env.length - 1] : 0;
+  const base = env.length > FS ? percentile(env.subarray(Math.max(0, env.length - 5 * FS)), 10) : rms;
+  let pk = 0; for (let i = Math.max(0, y.length - FS); i < y.length; i++) pk = Math.max(pk, Math.abs(y[i]));
+  return { rms, base, active: rms > Math.max(3 * base, base + 0.02), peak: pk, env };
+}
+function eogMetrics(y, flip) {
+  const s = movavg(y, 0.05 * FS); if (flip) for (let i = 0; i < s.length; i++) s[i] = -s[i];
+  const w = s.subarray(Math.max(0, s.length - 5 * FS)), d = [];
+  for (let i = 1; i < w.length; i++) d.push(w[i] - w[i - 1]);
+  const md = median(d) || 0, noise = 1.4826 * (median(d.map(v => Math.abs(v - md))) || 0) * Math.sqrt(0.05 * FS);
+  const T = Math.max(0.03, 5 * noise);
+  let lv = 0; const n = Math.min(s.length, Math.round(0.1 * FS)); for (let i = s.length - n; i < s.length; i++) lv += s[i]; lv /= Math.max(1, n);
+  let blinks = 0, i = 0;
+  while (i < w.length) { if (Math.abs(w[i]) > 2 * T) { let j = i; while (j < w.length && Math.abs(w[j]) > T) j++; if (j - i < 0.4 * FS) blinks++; i = j + 1; } else i++; }
+  return { level: lv, gaze: lv > T ? "SOL" : lv < -T ? "SAĞ" : "ORTA", T, blinks };
+}
+
+// ---------------- BLE ----------------
+$("connect").onclick = async () => {
   try {
-    if (!navigator.bluetooth) { setStatus("Bu tarayıcı Bluetooth desteklemiyor (Android'de Chrome kullanın)"); return; }
-    setStatus("Aranıyor...");
+    if (!navigator.bluetooth) { status = "Bu tarayıcı Bluetooth desteklemiyor (Android'de Chrome kullanın)"; return; }
+    stopDemo(); status = "Aranıyor…";
     const dev = await navigator.bluetooth.requestDevice({ filters: [{ name: DEV_NAME }], optionalServices: [SVC] });
-    dev.addEventListener("gattserverdisconnected", () => { setStatus("Bağlantı koptu"); ctrlChr = null; });
-    const gatt = await dev.gatt.connect();
-    const svc = await gatt.getPrimaryService(SVC);
+    dev.addEventListener("gattserverdisconnected", () => { status = "Bağlantı koptu"; ctrlChr = null; });
+    status = "Bağlanıyor…";
+    const gatt = await dev.gatt.connect(), svc = await gatt.getPrimaryService(SVC);
     ctrlChr = await svc.getCharacteristic(CTRL);
     const data = await svc.getCharacteristic(DATA);
-    data.addEventListener("characteristicvaluechanged", onData);
-    await data.startNotifications();
-    lastSeq = null; setStatus("Bağlı");
-  } catch (e) { setStatus("Hata: " + e.message); }
+    data.addEventListener("characteristicvaluechanged", ev => {
+      const v = ev.target.value, seq = v.getUint8(0), ch = v.getUint8(1);
+      if (lastSeq !== null) lost += (seq - lastSeq - 1) & 0xff; lastSeq = seq;
+      const a = []; for (let i = 2; i + 1 < v.byteLength; i += 2) a.push(v.getUint16(i, true));
+      pushSamples(ch, a);
+    });
+    await data.startNotifications(); lastSeq = null; status = "Bağlı";
+  } catch (e) { status = "Hata: " + e.message; }
 };
-function onData(ev) {
-  const v = ev.target.value, seq = v.getUint8(0), ch = v.getUint8(1);
-  if (lastSeq !== null) lost += (seq - lastSeq - 1) & 0xff;
-  lastSeq = seq;
-  if (ch !== curCh) { curCh = ch; tSwitch = performance.now(); design(); markChannel(); }
-  for (let i = 2; i + 1 < v.byteLength; i += 2) {
-    const adc = v.getUint16(i, true);
-    let y = (adc - VMID) / GAIN;
-    for (const f of chain) y = runBq(f, y);
-    buf[head] = y; head = (head + 1) % WIN; nRate++;
-    if (rec) rec.push(`${(rec.length / FS).toFixed(3)},${nameOf(ch)},${adc},${y.toFixed(4)}`);
+async function selectCh(ch) {
+  if (demoMode) { demo.select(ch); return; }
+  if (ctrlChr) await ctrlChr.writeValue(new Uint8Array([ch]));
+}
+
+// ---------------- DEMO (synthetic, clearly labelled) ----------------
+const demo = {
+  ch: 1, t: 0, tr: 0, dc: { 0: 0, 1: 0, 2: 0, 4: 11 }, lvl: 0, tgt: 0, nxt: 0, blink: 3, timer: null,
+  select(ch) { this.tr += this.dc[ch] - this.dc[this.ch]; this.ch = ch; },
+  sample(t) {
+    const g = (x, m, w) => Math.exp(-((x - m) ** 2) / (2 * w * w));
+    if (this.ch === 1) { const ph = t % 0.83; return .12 * g(ph, .1, .025) - .1 * g(ph, .23, .01) + 1 * g(ph, .25, .011) - .25 * g(ph, .275, .012) + .3 * g(ph, .46, .05); }
+    if (this.ch === 0) { const ph = t % 2.6, env = ph < 1.2 ? Math.sin(Math.PI * ph / 1.2) ** 2 : 0; return (0.45 * env + 0.03) * (Math.random() * 2.6 - 1.3); }
+    if (this.ch === 2) {
+      if (t > this.nxt) { this.tgt = [-.3, 0, .3][Math.floor(Math.random() * 3)]; this.nxt = t + 1.5 + Math.random(); }
+      this.lvl += (this.tgt - this.lvl) * 0.02; if (t > this.blink + 0.3) this.blink = t + 3 + 2 * Math.random();
+      return this.lvl + 0.5 * g(t, this.blink, 0.05);
+    }
+    return 0;
+  },
+  tick() {
+    const a = [];
+    for (let i = 0; i < 60; i++) {
+      this.t += 1 / FS; this.tr *= Math.exp(-1 / (2 * FS));
+      const x = this.sample(this.t) + this.tr + 0.01 * (Math.random() + Math.random() + Math.random() - 1.5) * 2 + 0.02 * Math.sin(2 * Math.PI * 50 * this.t);
+      a.push(Math.round(Math.min(3300, Math.max(0, VMID + GAIN * x))));
+    }
+    pushSamples(this.ch, a);
+  },
+};
+function startDemo() { if (demo.timer) return; demoMode = true; status = "DEMO (simülasyon)"; demo.timer = setInterval(() => demo.tick(), 60); $("demo").textContent = "Demo'yu durdur"; }
+function stopDemo() { if (!demo.timer) return; clearInterval(demo.timer); demo.timer = null; demoMode = false; status = "Bağlı değil"; $("demo").textContent = "Demo"; }
+$("demo").onclick = () => demo.timer ? stopDemo() : startDemo();
+if (new URLSearchParams(location.search).has("demo")) startDemo();
+
+// ---------------- channel buttons ----------------
+for (const ch of ORDER) {
+  const b = document.createElement("button"); b.className = "chan"; b.textContent = CH[ch].n; b.dataset.ch = ch;
+  b.onclick = () => selectCh(ch); $("chans").appendChild(b);
+}
+function markChannel() {
+  for (const b of $("chans").children) { const on = +b.dataset.ch === curCh; b.classList.toggle("on", on); b.style.background = on ? CH[b.dataset.ch].c : ""; }
+  const c = CH[curCh];
+  $("info").innerHTML = c ? `<b style="color:${c.c}">${c.n}</b> – ${c.info}<br>Elektrotlar – ${c.place}` : "";
+  yr = null;
+}
+
+// ---------------- recording / export ----------------
+const stamp = () => { const d = new Date(), p = n => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`; };
+function download(name, data, type) { const a = document.createElement("a"); a.href = typeof data === "string" && data.startsWith("data:") ? data : URL.createObjectURL(new Blob([data], { type })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
+$("rec").onclick = () => {
+  if (curCh === null) return;
+  if (!rec) {
+    rec = { ch: curCh, n: 0, rows: [], flt: [], t0: performance.now(), lost0: lost, name: `${CH[curCh].n}_${stamp()}` };
+    $("rec").textContent = "■ Kaydı durdur"; $("rec").classList.add("on"); return;
+  }
+  const r = rec; rec = null; $("rec").textContent = "● Kayıt başlat"; $("rec").classList.remove("on");
+  const bd = CH[r.ch].band;
+  const head = `# ${document.querySelector("h1").textContent}\n# kanal: ${CH[r.ch].n} (X${r.ch}) · fs: ${FS} Hz · kazanç: ${GAIN} · VMID: ${VMID} mV · 50Hz: ${$("notch").checked} · bant: ${$("band").checked && bd ? bd.join("–") + " Hz" : "yok"}${demoMode ? " · DEMO (simülasyon)" : ""}\nzaman_s,kanal,adc_mV,giris_mV,giris_mV_filtreli\n`;
+  download(r.name + ".csv", head + r.rows.join("\n"), "text/csv");
+  download(r.name + "_ozet.json", JSON.stringify(summary(r), null, 2), "application/json");
+  download(r.name + ".png", shot(), "image/png");
+  $("saved").textContent = "İndirildi: " + r.name + " (.csv / .png / _ozet.json)";
+};
+function summary(r) {
+  const y = Float32Array.from(r.flt), dur = y.length / FS;
+  let mn = Infinity, mx = -Infinity; for (const v of y) { mn = Math.min(mn, v); mx = Math.max(mx, v); }
+  const s = { kanal: CH[r.ch].n, sure_s: +dur.toFixed(2), ornek: y.length, ortalama_ornek_hizi: +(y.length / ((performance.now() - r.t0) / 1000)).toFixed(1),
+              kayip_paket: lost - r.lost0, tarih: new Date().toISOString().slice(0, 19), tepe_tepe_mV: +(mx - mn).toFixed(4), demo: demoMode };
+  if (r.ch === 1 && y.length > 2 * FS) { const m = ekgMetrics(y), rr = m.rrList; const mean = rr.reduce((a, b) => a + b, 0) / (rr.length || 1);
+    Object.assign(s, { atim_sayisi: m.peaks.length, nabiz_ort_bpm: rr.length ? +(60 / mean).toFixed(1) : null, R_genlik_mV: m.amp ? +m.amp.toFixed(3) : null }); }
+  if (r.ch === 0 && y.length > FS) { const m = emgMetrics(y); let ss = 0; for (const v of y) ss += v * v;
+    Object.assign(s, { rms_ort_mV: +Math.sqrt(ss / y.length).toFixed(4), rms_max_mV: +Math.max(...m.env).toFixed(4), dinlenme_rms_mV: +percentile(m.env, 10).toFixed(4) }); }
+  if (r.ch === 2 && y.length > FS) { const m = eogMetrics(y, $("flip").checked); Object.assign(s, { esik_mV: +m.T.toFixed(4) }); }
+  if (r.ch === 4 && y.length) { let mu = 0; for (const v of y) mu += v; mu /= y.length; let sd = 0; for (const v of y) sd += (v - mu) ** 2; sd = Math.sqrt(sd / y.length);
+    Object.assign(s, { ortalama_mV: +mu.toFixed(4), gurultu_rms_uV: +(1000 * sd).toFixed(1) }); }
+  return s;
+}
+function shot() {  // canvas + header text + cards in one PNG
+  const c = document.createElement("canvas"), W = cv.width, H = cv.height, d = devicePixelRatio, top = 110 * d;
+  c.width = W; c.height = H + top; const g = c.getContext("2d");
+  g.fillStyle = "#0d1117"; g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = "#e6edf3"; g.font = `bold ${15 * d}px system-ui`; g.fillText(`${CH[curCh] ? CH[curCh].n : ""} · ${new Date().toLocaleString("tr-TR")}${demoMode ? " · DEMO" : ""}`, 12 * d, 24 * d);
+  [1, 2, 3].forEach((k, i) => { g.fillStyle = "#8b949e"; g.font = `${12 * d}px system-ui`; g.fillText($("k" + k).textContent, (12 + i * W / d / 3) * d, 52 * d);
+    g.fillStyle = "#e6edf3"; g.font = `bold ${26 * d}px system-ui`; g.fillText($("v" + k).textContent, (12 + i * W / d / 3) * d, 86 * d); });
+  g.drawImage(cv, 0, top); return c.toDataURL("image/png");
+}
+$("snap").onclick = () => { download(`ekran_${stamp()}.png`, shot(), "image/png"); $("saved").textContent = "İndirildi: ekran görüntüsü"; };
+
+// ---------------- exhibition (full screen) ----------------
+$("ex").onclick = async () => {
+  const on = !document.body.classList.contains("ex"); document.body.classList.toggle("ex", on);
+  try { if (on) await document.documentElement.requestFullscreen(); else if (document.fullscreenElement) await document.exitFullscreen(); } catch (e) {}
+  $("ex").textContent = on ? "Sergi modundan çık" : "Sergi modu (tam ekran)";
+};
+
+// ---------------- drawing loop ----------------
+const cv = $("plot"), ctx = cv.getContext("2d");
+let yr = null, M = null, tM = 0;
+function setCard(i, k, v, s, col) { $("k" + i).textContent = k; $("v" + i).textContent = v; $("s" + i).textContent = s || ""; $("v" + i).style.color = col || "#e6edf3";
+  $("v" + i).style.fontSize = v.length > 7 ? (document.body.classList.contains("ex") ? "clamp(20px,5vw,44px)" : "clamp(14px,3.9vw,28px)") : ""; }
+function updateMetrics(now) {
+  const settling = curCh !== null && now - tSwitch < SETTLE_S * 1000, c = CH[curCh];
+  if (!c) { [1, 2, 3].forEach(i => setCard(i, "–", "–")); return; }
+  if (curCh === 1) {
+    const m = ekgMetrics(histArr(8 * FS)), ok = !settling && hN > 3 * FS;
+    setCard(1, "Nabız", ok && m.bpm ? `${m.bpm.toFixed(0)} BPM` : "–", "R-R tepelerinden (son 8 s)", c.c);
+    setCard(2, "R-R aralığı", ok && m.rr ? `${m.rr.toFixed(2)} s` : "–", "medyan");
+    setCard(3, "R genliği", ok && m.amp ? `${m.amp.toFixed(2)} mV` : "–", "giriş eşdeğeri");
+  } else if (curCh === 0) {
+    const m = emgMetrics(histArr(8 * FS));
+    setCard(1, "Kas (RMS)", `${(m.rms * 1000).toFixed(0)} µV`, "100 ms pencere", c.c);
+    setCard(2, "Durum", m.active ? "KASILMA" : "DİNLENME", `dinlenme ≈ ${(m.base * 1000).toFixed(0)} µV`, m.active ? "#ff5a5f" : "#8b949e");
+    setCard(3, "Tepe (son 1 s)", `${m.peak.toFixed(2)} mV`, "giriş eşdeğeri");
+  } else if (curCh === 2) {
+    const m = eogMetrics(histArr(8 * FS), $("flip").checked);
+    setCard(1, "Bakış yönü", settling ? "–" : { SOL: "◀ SOL", "SAĞ": "SAĞ ▶", ORTA: "● ORTA" }[m.gaze], "kişinin solu / sağı", c.c);
+    setCard(2, "Göz kırpma (son 5 s)", settling ? "–" : String(m.blinks), "kısa darbe sayısı");
+    setCard(3, "Seviye", `${m.level >= 0 ? "+" : ""}${m.level.toFixed(2)} mV`, `eşik ±${m.T.toFixed(2)} mV`);
+  } else {
+    const y = histArr(2 * FS); let mu = 0; for (const v of y) mu += v; mu /= Math.max(1, y.length); let sd = 0; for (const v of y) sd += (v - mu) ** 2; sd = Math.sqrt(sd / Math.max(1, y.length));
+    setCard(1, "TEST kanalı (X4)", `${(sd * 1000).toFixed(0)} µV`, "gürültü (RMS, son 2 s)", c.c);
+    setCard(2, "Ortalama", `${mu >= 0 ? "+" : ""}${mu.toFixed(3)} mV`, "HPF sonrası ≈ 0 olmalı");
+    setCard(3, "Not", "Dahili bölücü", "1 MΩ / 1 kΩ → ≈ 11 mV DC");
   }
 }
-const nameOf = c => Object.keys(CHANNELS).find(k => CHANNELS[k] === c) ?? c;
-let statusText = "Bağlı değil";
-function setStatus(s) { statusText = s; }
-
-// --- channel buttons ---
-const chansDiv = document.getElementById("chans");
-for (const [name, ch] of Object.entries(CHANNELS)) {
-  const b = document.createElement("button"); b.textContent = name; b.dataset.ch = ch;
-  b.onclick = async () => { if (ctrlChr) await ctrlChr.writeValue(new Uint8Array([ch])); };
-  chansDiv.appendChild(b);
-}
-function markChannel() { for (const b of chansDiv.children) b.classList.toggle("on", +b.dataset.ch === curCh); }
-
-// --- recording ---
-document.getElementById("rec").onclick = (e) => {
-  if (!rec) { rec = []; e.target.textContent = "Kaydı durdur"; e.target.classList.add("on"); return; }
-  const blob = new Blob(["zaman_s,kanal,adc_mV,giris_mV_filtreli\n" + rec.join("\n")], { type: "text/csv" });
-  const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
-  a.download = "kayit_" + new Date().toISOString().replace(/[:.]/g, "-") + ".csv"; a.click();
-  rec = null; e.target.textContent = "Kayıt başlat"; e.target.classList.remove("on");
-};
-
-// --- drawing ---
-const cv = document.getElementById("plot"), ctx = cv.getContext("2d");
 function draw() {
-  const W = cv.width = cv.clientWidth * devicePixelRatio, H = cv.height = cv.clientHeight * devicePixelRatio;
-  const now = performance.now();
+  const d = devicePixelRatio, W = cv.width = cv.clientWidth * d, H = cv.height = cv.clientHeight * d, now = performance.now();
   if (now - tRate > 1000) { rate = nRate * 1000 / (now - tRate); nRate = 0; tRate = now; }
-  let lo = Infinity, hi = -Infinity;
-  for (let i = WIN - 2000; i < WIN; i++) { const y = buf[(head + i) % WIN]; if (y < lo) lo = y; if (y > hi) hi = y; }
-  const pad = Math.max((hi - lo) * 0.2, 0.05); lo -= pad; hi += pad;
-  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, H);
-  ctx.strokeStyle = "#e3e3e3"; ctx.lineWidth = 1;
-  for (let s = 1; s < 5; s++) { const x = W * s / 5; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
-  ctx.strokeStyle = "#1f4e9c"; ctx.lineWidth = 1.5 * devicePixelRatio; ctx.beginPath();
-  const step = Math.max(1, Math.floor(WIN / W));
-  for (let i = 0; i < WIN; i += step) {
-    const y = buf[(head + i) % WIN], px = i / WIN * W, py = H - (y - lo) / (hi - lo) * H;
-    i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+  if (now - tM > 250) { updateMetrics(now); tM = now; }
+  const y = bufArr(), col = CH[curCh] ? CH[curCh].c : "#3ddc84";
+  let lo = Infinity, hi = -Infinity; const tail = y.subarray(WIN - 3 * FS);
+  lo = percentile(tail, 0.5); hi = percentile(tail, 99.5); const pad = Math.max((hi - lo) * 0.25, 0.05);
+  const tg = [lo - pad, hi + pad]; yr = yr ? [0.85 * yr[0] + 0.15 * tg[0], 0.85 * yr[1] + 0.15 * tg[1]] : tg;
+  const L = 46 * d, B = 22 * d, PW = W - L - 8 * d, PH = H - B - 8 * d, X = i => L + i / (WIN - 1) * PW, Y = v => 8 * d + (yr[1] - v) / (yr[1] - yr[0]) * PH;
+  ctx.fillStyle = "#161b22"; ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = "#232a34"; ctx.lineWidth = 1; ctx.fillStyle = "#8b949e"; ctx.font = `${11 * d}px system-ui`;
+  for (let s = 0; s <= 5; s++) { const x = L + s / 5 * PW; ctx.beginPath(); ctx.moveTo(x, 8 * d); ctx.lineTo(x, 8 * d + PH); ctx.stroke(); const t = s === 5 ? "0 s" : `${s - 5}`; ctx.fillText(t, s === 5 ? x - ctx.measureText(t).width - 2 * d : x - 6 * d, H - 6 * d); }
+  const step = niceStep((yr[1] - yr[0]) / 5);
+  for (let v = Math.ceil(yr[0] / step) * step; v <= yr[1]; v += step) { const py = Y(v); ctx.beginPath(); ctx.moveTo(L, py); ctx.lineTo(L + PW, py); ctx.stroke(); ctx.fillText(fmt(v, step), 4 * d, py + 4 * d); }
+  
+  ctx.strokeStyle = col; ctx.lineWidth = 1.6 * d; ctx.beginPath();
+  const stp = Math.max(1, Math.floor(WIN / PW / 2));
+  for (let i = 0; i < WIN; i += stp) { i ? ctx.lineTo(X(i), Y(y[i])) : ctx.moveTo(X(i), Y(y[i])); } ctx.stroke();
+  if (curCh === 0) {  // EMG envelope (on top)
+    const env = emgEnv(y); ctx.strokeStyle = "#ffffff"; ctx.setLineDash([6 * d, 4 * d]); ctx.lineWidth = 2.2 * d; ctx.beginPath();
+    for (let i = 0; i < WIN; i += 4) { i ? ctx.lineTo(X(i), Y(env[i])) : ctx.moveTo(X(i), Y(env[i])); } ctx.stroke(); ctx.setLineDash([]);
   }
-  ctx.stroke();
-  ctx.fillStyle = "#555"; ctx.font = `${12 * devicePixelRatio}px system-ui`;
-  ctx.fillText(`${hi.toFixed(2)} mV`, 6, 14 * devicePixelRatio); ctx.fillText(`${lo.toFixed(2)} mV`, 6, H - 6);
-  ctx.fillText("5 s", W - 30 * devicePixelRatio, H - 6);
-  document.getElementById("status").textContent =
-    `${statusText} | Kanal: ${curCh === null ? "-" : nameOf(curCh)} | ${rate.toFixed(0)} örnek/s | Kayıp paket: ${lost}` + (rec ? " | ● KAYIT" : "");
-  const left = SETTLE_S - (now - tSwitch) / 1000;
-  document.getElementById("note").textContent = curCh !== null && left > 0 ? `Kanal değişti – oturuyor (${left.toFixed(0)} s)` : "";
+  const settling = curCh !== null && now - tSwitch < SETTLE_S * 1000;
+  if (curCh === 1 && !settling) { ctx.fillStyle = "#fff"; for (const k of ekgPeaks(y)) { ctx.beginPath(); ctx.arc(X(k), Y(y[k]), 5 * d, 0, 7); ctx.fill(); } }
+  if (CH[curCh]) { ctx.fillStyle = col; ctx.font = `bold ${15 * d}px system-ui`; const bd = CH[curCh].band; ctx.fillText(`${CH[curCh].n} (X${curCh})  bant: ${bd ? bd[0] + "–" + bd[1] + " Hz" : "–"}  ·  mV`, L + 10 * d, 26 * d); }
+  if (settling) { ctx.fillStyle = "#ffb86b"; ctx.font = `bold ${17 * d}px system-ui`; ctx.textAlign = "center"; ctx.fillText(`Kanal değişti – sinyal oturuyor… ${Math.ceil(SETTLE_S - (now - tSwitch) / 1000)} s`, L + PW / 2, 52 * d); ctx.textAlign = "left"; }
+  const pill = $("pill"), ok = status.startsWith("Bağlı") && status !== "Bağlı değil";
+  pill.className = "pill" + (demoMode ? " demo" : ok ? " ok" : "");
+  pill.textContent = `● ${status} · ${rate.toFixed(0)} örnek/s · kayıp ${lost}` + (rec ? ` · ● KAYIT ${(rec.n / FS).toFixed(0)} s` : "");
   requestAnimationFrame(draw);
 }
+function niceStep(x) { const p = 10 ** Math.floor(Math.log10(x || 1)), m = x / p; return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p; }
+function fmt(v, s) { const dgt = Math.max(0, -Math.floor(Math.log10(s))); if (Math.abs(v) < s / 2) v = 0; return v.toFixed(dgt); }
 requestAnimationFrame(draw);
 </script>
 </body>
