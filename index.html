@@ -144,20 +144,17 @@ function movavg(x, n) {
 }
 const EKG_MIN_MV = 0.12;   // gerçek R dalgası ≈ 0.5–1.5 mV
 function ekgPeaks(y) {
+  // R tepeleri: polarite → ≥300 ms aralıklı yerel maksimumlar (yüksekten başlayarak) → eşik 0.55 × adayların 90. yüzdeliği
   if (y.length < FS) return [];
-  const d = new Float32Array(y.length); for (let i = 1; i < y.length; i++) d[i] = (y[i] - y[i - 1]) ** 2;
-  const e = movavg(d, 0.12 * FS); let mx = 0; for (let i = Math.max(0, e.length - 3 * FS); i < e.length; i++) mx = Math.max(mx, e[i]);
-  const thr = 0.3 * mx; if (thr <= 0) return [];
-  const pk = []; let i = 0;
-  while (i < e.length) {
-    if (e[i] > thr) {
-      let j = i; while (j < e.length && e[j] > thr) j++;
-      const a = Math.max(0, i - Math.round(0.08 * FS)); let k = a, best = -1;
-      for (let m = a; m < j; m++) if (Math.abs(y[m]) > best) { best = Math.abs(y[m]); k = m; }
-      if (!pk.length || k - pk[pk.length - 1] > 0.3 * FS) pk.push(k);
-      i = j;
-    } else i++;
-  }
+  const hi = percentile(y, 99.5), lo = percentile(y, 0.5), sg = hi >= -lo ? 1 : -1;
+  const loc = [];
+  for (let i = 1; i < y.length - 1; i++) { const v = sg * y[i]; if (v > 0 && v >= sg * y[i - 1] && v > sg * y[i + 1]) loc.push(i); }
+  loc.sort((p, q) => sg * y[q] - sg * y[p]);
+  const D = Math.round(0.3 * FS), taken = new Uint8Array(y.length), cand = [];
+  for (const i of loc) { if (taken[i]) continue; cand.push(i); for (let k = Math.max(0, i - D + 1); k < Math.min(y.length, i + D); k++) taken[k] = 1; }
+  if (cand.length < 2) return [];
+  const ref = percentile(cand.map(i => sg * y[i]), 90);
+  const pk = cand.filter(i => sg * y[i] > 0.55 * ref).sort((p, q) => p - q);
   if (pk.length && median(pk.map(k => Math.abs(y[k]))) < EKG_MIN_MV) return [];   // gürültü, gerçek R yok
   return pk;
 }
