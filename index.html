@@ -142,6 +142,7 @@ function movavg(x, n) {
   for (let i = 0; i < x.length; i++) { s += x[i]; if (i >= n) s -= x[i - n]; o[i] = s / Math.min(i + 1, n); }
   return o;
 }
+const EKG_MIN_MV = 0.12;   // gerçek R dalgası ≈ 0.5–1.5 mV
 function ekgPeaks(y) {
   if (y.length < FS) return [];
   const d = new Float32Array(y.length); for (let i = 1; i < y.length; i++) d[i] = (y[i] - y[i - 1]) ** 2;
@@ -157,6 +158,7 @@ function ekgPeaks(y) {
       i = j;
     } else i++;
   }
+  if (pk.length && median(pk.map(k => Math.abs(y[k]))) < EKG_MIN_MV) return [];   // gürültü, gerçek R yok
   return pk;
 }
 const median = a => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
