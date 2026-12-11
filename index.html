@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0d1117">
-<title>EMG / EKG / EOG – BLE | SUBÜ</title>
+<title>Nexo – EMG / EKG / EOG · BLE | SUBÜ</title>
 <style>
   :root { --bg:#0d1117; --card:#161b22; --card2:#1f2630; --line:#2a313c; --txt:#e6edf3; --mut:#8b949e;
           --emg:#ff5a5f; --ekg:#3ddc84; --eog:#4da3ff; --test:#ffd23f; --acc:#3ddc84; }
@@ -14,6 +14,7 @@
   header { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
   header .t { flex:1 1 320px; min-width:0; }
   h1 { font-size:17px; margin:0; line-height:1.25; }
+  .brand { color:#4da3ff; letter-spacing:3px; font-size:1.35em; margin-right:6px; }
   .sub { color:var(--mut); font-size:12px; margin-top:2px; }
   .pill { background:var(--card2); border-radius:14px; padding:6px 12px; font-size:12.5px; white-space:nowrap; color:#ffb86b; }
   .pill.ok { color:var(--ekg); } .pill.demo { color:var(--test); }
@@ -46,7 +47,7 @@
 <body>
 <header>
   <div class="t">
-    <h1>Yüksek CMRR'li Tek Analog Ön Uç Üzerinden Üç Farklı Biyosinyalin (EMG/EKG/EOG) Seçilebilir Elde Edilmesi ve BLE ile Gerçek Zamanlı İletimi</h1>
+    <h1><span class="brand">NEXO</span> Yüksek CMRR'li Tek Analog Ön Uç Üzerinden Üç Farklı Biyosinyalin (EMG/EKG/EOG) Seçilebilir Elde Edilmesi ve BLE ile Gerçek Zamanlı İletimi</h1>
     <div class="sub">SUBÜ Elektrik-Elektronik Mühendisliği · Bitirme Çalışması · TÜBİTAK 2209-A</div>
   </div>
   <div class="row"><button id="connect">Bağlan (Bluetooth)</button><span id="pill" class="pill">● Bağlı değil</span></div>
@@ -111,10 +112,14 @@ function design() {
   chain = [];
   if ($("notch").checked) chain.push(biquad("notch", 50, 30));
   const bd = CH[curCh] && CH[curCh].band;
-  if ($("band").checked && bd) { chain.push(biquad("hp", bd[0], Math.SQRT1_2)); chain.push(biquad("lp", bd[1], Math.SQRT1_2)); }
+  if ($("band").checked && bd) {
+    chain.push(biquad("hp", bd[0], Math.SQRT1_2)); chain.push(biquad("lp", bd[1], Math.SQRT1_2));
+    if ($("notch").checked) for (let f = 100; f <= bd[1]; f += 50) chain.push(biquad("notch", f, 30));   // şebeke harmonikleri
+  }
   hist.fill(0); hN = 0;
 }
 $("notch").onchange = design; $("band").onchange = design;
+$("flip").onchange = () => { eogT.flip = $("flip").checked; eogT.reset(); };
 
 // ---------------- buffers ----------------
 const buf = new Float32Array(WIN); let head = 0;          // display (filtered)
@@ -124,10 +129,65 @@ let status = "Bağlı değil", demoMode = false, rec = null, ctrlChr = null;
 function histArr(n) { n = Math.min(n, hN); const o = new Float32Array(n); for (let i = 0; i < n; i++) o[i] = hist[(hHead - n + i + HIST) % HIST]; return o; }
 function bufArr() { const o = new Float32Array(WIN); for (let i = 0; i < WIN; i++) o[i] = buf[(head + i) % WIN]; return o; }
 
+// ---- EOG bakış yönü: sakkad tabanlı, durumlu (PC programındaki EogTracker ile aynı) ----
+class EogTracker {
+  constructor() { this.flip = false; this.reset(); }
+  reset() {
+    this.lpa = Math.exp(-2 * Math.PI * 8 / FS); this.box = []; this.bsum = 0; this.l1 = null;
+    this.S = new Float32Array(6 * FS); this.sh = 0; this.sn = 0; this.n = 0; this.thr = 0.08; this.full = 0.45;
+    this.state = 0; this.pend = null; this.refr = 0; this.artifacts = 0; this.blinks = []; this.lastStep = 0;
+  }
+  sAt(k) { return this.S[(this.sh - 1 - k + this.S.length * 2) % this.S.length]; }        // k örnek önceki değer
+  meanBack(a, b) { let m = 0; for (let k = a; k < b; k++) m += this.sAt(k); return m / (b - a); }
+  noise() {
+    const N = Math.min(this.sn, 4 * FS); if (N < 2 * FS) return;
+    const a = new Float32Array(N); for (let i = 0; i < N; i++) a[i] = this.sAt(N - 1 - i);
+    const e = []; let run = 0; for (let i = 0; i < 51; i++) run += a[i];
+    for (let i = 50; i < N; i++) { if (i > 50) run += a[i] - a[i - 51]; e.push(a[i] - run / 51); }
+    const md = median(e), mad = median(e.map(v => Math.abs(v - md)));
+    this.thr = Math.min(0.2, Math.max(0.08, 6 * 1.4826 * mad));
+  }
+  feed(v) {
+    if (this.flip) v = -v;
+    this.box.push(v); this.bsum += v; if (this.box.length > 20) this.bsum -= this.box.shift();
+    v = this.bsum / this.box.length;
+    this.l1 = this.l1 === null ? v : this.lpa * this.l1 + (1 - this.lpa) * v;
+    this.S[this.sh] = this.l1; this.sh = (this.sh + 1) % this.S.length; if (this.sn < this.S.length) this.sn++;
+    this.n++;
+    if (this.n % 500 === 0) this.noise();
+    if (this.n < 1500) return;
+    const d = this.l1 - this.sAt(100);
+    const DEC = 350;
+    if (this.pend === null) {
+      if (Math.abs(d) > this.thr && this.n >= this.refr) this.pend = { pre: this.meanBack(101, 131), at: this.n + DEC };
+    } else if (this.n >= this.pend.at) {
+      const p = this.pend; this.pend = null; this.refr = this.n + 50;
+      const post = this.meanBack(0, 80), mid = this.meanBack(150, 200), step = post - p.pre;
+      let mx = -Infinity, mn = Infinity; for (let k = 0; k < DEC + 100; k++) { const q = this.sAt(k); if (q > mx) mx = q; if (q < mn) mn = q; }
+      if (mx - mn > 2.5 * Math.max(Math.abs(step), this.thr)) this.artifacts++;                       // hareket/kablo artefaktı
+      else if (Math.abs(step) >= Math.max(this.thr, 0.25 * this.full) && step * (mid - p.pre) > 0
+               && Math.abs(step) > 0.6 * Math.abs(mid - p.pre)) this.transition(step);                  // sakkad
+      else this.blinks.push(this.n);                                                                  // göz kırpma
+    }
+    while (this.blinks.length && this.n - this.blinks[0] > 5 * FS) this.blinks.shift();
+  }
+  transition(step) {
+    const sg = step > 0 ? 1 : -1, mag = Math.abs(step); this.lastStep = step;
+    if (this.state === 0) { this.state = sg; this.full = 0.8 * this.full + 0.2 * Math.min(1.5, 2 * mag); }
+    else if (this.state === -sg) {
+      if (mag > 0.75 * this.full) { this.state = sg; this.full = 0.7 * this.full + 0.3 * Math.min(1.5, mag); }
+      else this.state = 0;
+    }
+  }
+  get gaze() { return { 1: "SOL", 0: "ORTA", "-1": "SAĞ" }[this.state]; }
+}
+const eogT = new EogTracker();
+
 function pushSamples(ch, adcArr) {
-  if (ch !== curCh) { curCh = ch; tSwitch = performance.now(); design(); markChannel(); }
+  if (ch !== curCh) { curCh = ch; tSwitch = performance.now(); design(); markChannel(); eogT.reset(); }
   for (const adc of adcArr) {
     const x = (adc - VMID) / GAIN; let y = x;
+    if (ch === 2) eogT.feed(x);
     for (const f of chain) y = runBq(f, y);
     buf[head] = y; head = (head + 1) % WIN;
     hist[hHead] = y; hHead = (hHead + 1) % HIST; if (hN < HIST) hN++;
@@ -170,7 +230,7 @@ function emgMetrics(y) {
   const env = emgEnv(y), rms = env.length ? env[env.length - 1] : 0;
   const base = env.length > FS ? percentile(env.subarray(Math.max(0, env.length - 5 * FS)), 10) : rms;
   let pk = 0; for (let i = Math.max(0, y.length - FS); i < y.length; i++) pk = Math.max(pk, Math.abs(y[i]));
-  return { rms, base, active: rms > Math.max(3 * base, base + 0.02), peak: pk, env };
+  return { rms, base, active: rms > Math.max(2 * base, base + 0.02), peak: pk, env };
 }
 function eogMetrics(y, flip) {
   const s = movavg(y, 0.05 * FS); if (flip) for (let i = 0; i < s.length; i++) s[i] = -s[i];
@@ -319,10 +379,10 @@ function updateMetrics(now) {
     setCard(2, "Durum", m.active ? "KASILMA" : "DİNLENME", `dinlenme ≈ ${(m.base * 1000).toFixed(0)} µV`, m.active ? "#ff5a5f" : "#8b949e");
     setCard(3, "Tepe (son 1 s)", `${m.peak.toFixed(2)} mV`, "giriş eşdeğeri");
   } else if (curCh === 2) {
-    const m = eogMetrics(histArr(8 * FS), $("flip").checked);
-    setCard(1, "Bakış yönü", settling ? "–" : { SOL: "◀ SOL", "SAĞ": "SAĞ ▶", ORTA: "● ORTA" }[m.gaze], "kişinin solu / sağı", c.c);
-    setCard(2, "Göz kırpma (son 5 s)", settling ? "–" : String(m.blinks), "kısa darbe sayısı");
-    setCard(3, "Seviye", `${m.level >= 0 ? "+" : ""}${m.level.toFixed(2)} mV`, `eşik ±${m.T.toFixed(2)} mV`);
+    const E = eogT;
+    setCard(1, "Bakış yönü", settling ? "–" : { SOL: "◀ SOL", "SAĞ": "SAĞ ▶", ORTA: "● ORTA" }[E.gaze], "kişinin solu / sağı", c.c);
+    setCard(2, "Göz kırpma (son 5 s)", settling ? "–" : String(E.blinks.length), "geri dönen kısa darbe");
+    setCard(3, "Son göz hareketi", `${E.lastStep >= 0 ? "+" : ""}${E.lastStep.toFixed(2)} mV`, `sağ↔sol ≈ ${E.full.toFixed(2)} mV`);
   } else {
     const y = histArr(2 * FS); let mu = 0; for (const v of y) mu += v; mu /= Math.max(1, y.length); let sd = 0; for (const v of y) sd += (v - mu) ** 2; sd = Math.sqrt(sd / Math.max(1, y.length));
     setCard(1, "TEST kanalı (X4)", `${(sd * 1000).toFixed(0)} µV`, "gürültü (RMS, son 2 s)", c.c);
